@@ -10,6 +10,7 @@ const jwt = require('jsonwebtoken');
 const School = require('../models/School');
 const Tutorial = require('../models/Tutorial');
 const { isNonStudent, stripCorrectOption, sanitizeExam, examResultsArePublic } = require('../utils/answerKey');
+const { getExamMaxScore, gradeExamAnswers } = require('../utils/examScoring');
 const { processPendingExamResults, sendExamResultEmail } = require('../utils/examNotificationHelper');
 const router = express.Router();
 
@@ -174,7 +175,7 @@ router.get('/', auth, authorize('root_admin', 'school_admin', 'teacher', 'person
                 }).sort({ submittedAt: -1 });
 
                 // Percentage (0-100), not raw points, so UIs can display "40%" for 4/10
-                const maxPossible = exam.questions.reduce((acc, q) => acc + (q.maxScore || 1), 0);
+                const maxPossible = getExamMaxScore(exam.questions);
                 const hasPublishedScore = submission && submission.status === 'graded' && examResultsArePublic(exam) && maxPossible > 0;
 
                 return {
@@ -298,6 +299,38 @@ router.put('/:id', auth, authorize('root_admin', 'school_admin', 'teacher', 'per
         // Auth check (includes assigned class teachers)
         const allowed = await canAccessExam(req.user, exam);
         if (!allowed) return res.status(403).json({ message: 'Access denied' });
+
+        if (Array.isArray(req.body.questions)) {
+            const existingQuestions = exam.questions;
+            const submissions = await ExamSubmission.find({
+                examId: exam._id,
+                answers: { $elemMatch: { questionId: { $exists: false } } }
+            });
+
+            for (const submission of submissions) {
+                let changed = false;
+                for (const answer of submission.answers) {
+                    if (answer.questionId) continue;
+                    const question = existingQuestions[answer.questionIndex];
+                    if (question?._id) {
+                        answer.questionId = question._id.toString();
+                        changed = true;
+                    }
+                }
+                if (changed) await submission.save();
+            }
+
+            const submittedQuestionIds = new Set(
+                req.body.questions.filter(question => question._id).map(question => String(question._id))
+            );
+            req.body.questions = req.body.questions.map((question, index) => {
+                if (question._id) return question;
+                const originalQuestion = existingQuestions[index];
+                return originalQuestion && !submittedQuestionIds.has(originalQuestion._id.toString())
+                    ? { ...question, _id: originalQuestion._id }
+                    : question;
+            });
+        }
 
         Object.assign(exam, req.body);
         await exam.save();
@@ -682,30 +715,8 @@ router.post('/submissions/:id/submit', async (req, res) => {
         const { answers } = req.body;
         const exam = submission.examId;
 
-        let totalScore = 0;
-        let maxPossible = 0;
-        const processedAnswers = [];
+        const { totalScore, maxPossible, processedAnswers } = gradeExamAnswers(exam.questions, answers);
         const hasTheory = exam.questions.some(q => q.questionType === 'theory');
-
-        // Simple marking for MCQs
-        exam.questions.forEach((q, index) => {
-            const studentAnswer = answers[index];
-            let score = 0;
-            maxPossible += (q.maxScore || 1);
-
-            if (q.questionType === 'mcq') {
-                if (studentAnswer === q.correctOption) {
-                    score = q.maxScore || 1;
-                }
-            }
-
-            totalScore += score;
-            processedAnswers.push({
-                questionIndex: index,
-                answer: studentAnswer,
-                score
-            });
-        });
 
         submission.answers = processedAnswers;
         submission.totalScore = totalScore;
@@ -732,6 +743,10 @@ router.post('/submissions/:id/submit', async (req, res) => {
                     if (hasTheory) {
                         emailHtml += `
                             ${emailPanel('Note: This exam contains theory questions. Your final score will be determined after manual grading by the teacher.', { accent: NAVY })}
+                        `;
+                    } else if (maxPossible === 0) {
+                        emailHtml += `
+                            ${emailPanel('Your candidate information responses have been recorded. This assessment has no scored questions.', { accent: NAVY })}
                         `;
                     } else {
                         const percentage = Math.round((totalScore / maxPossible) * 100);
@@ -937,9 +952,17 @@ router.patch('/submissions/detail/:id/grade', auth, authorize('root_admin', 'sch
         }
 
         questionGrades.forEach(grade => {
-            let answer = submission.answers.find(item => item.questionIndex === grade.index);
+            let answer = grade.questionId
+                ? submission.answers.find(item => item.questionId === grade.questionId)
+                : submission.answers.find(item => item.questionIndex === grade.index);
             if (!answer) {
-                answer = { questionIndex: grade.index, answer: null, score: 0, feedback: '' };
+                answer = {
+                    questionId: grade.questionId,
+                    questionIndex: grade.index,
+                    answer: null,
+                    score: 0,
+                    feedback: ''
+                };
                 submission.answers.push(answer);
             }
             answer.score = grade.score;

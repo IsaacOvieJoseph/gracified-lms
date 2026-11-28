@@ -20,6 +20,9 @@ const examSubmissionSchema = new mongoose.Schema({
         trim: true
     },
     answers: [{
+        questionId: {
+            type: String
+        },
         questionIndex: {
             type: Number,
             required: true

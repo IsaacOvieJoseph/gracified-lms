@@ -3,6 +3,7 @@ const { auth } = require('../middleware/auth');
 const Settings = require('../models/Settings');
 const TutorSession = require('../models/TutorSession');
 const { examResultsArePublic } = require('../utils/answerKey');
+const { getExamMaxScore } = require('../utils/examScoring');
 const { buildPresentationPptx } = require('../utils/pptx');
 const { resolveProvider } = require('../utils/aiProviders');
 const {
@@ -1373,7 +1374,7 @@ router.get('/tutor/progress', auth, requireStudentAI, async (req, res) => {
         const examPcts = [];
         examSubs.forEach((s) => {
             const maxScore = s.examId && Array.isArray(s.examId.questions)
-                ? s.examId.questions.reduce((sum, q) => sum + (q.maxScore || 1), 0)
+                ? getExamMaxScore(s.examId.questions)
                 : 0;
             if (maxScore && examResultsArePublic(s.examId)) examPcts.push({ title: s.examId?.title || 'Exam', pct: (s.totalScore || 0) / maxScore * 100 });
         });

@@ -7,6 +7,7 @@ const CallSession = require('../models/CallSession');
 const Exam = require('../models/Exam');
 const ExamSubmission = require('../models/ExamSubmission');
 const { examResultsArePublic } = require('../utils/answerKey');
+const { getExamMaxScore } = require('../utils/examScoring');
 
 // Helper to calculate basic stats
 const calculateStats = (scores) => {
@@ -57,7 +58,7 @@ exports.getStudentPerformance = async (req, res) => {
             if (!examSubmissionByExam[key]) examSubmissionByExam[key] = s;
         });
 
-        const examMaxPossible = (exam) => (exam.questions || []).reduce((sum, q) => sum + (q.maxScore || 1), 0);
+        const examMaxPossible = (exam) => getExamMaxScore(exam.questions || []);
 
         let totalAssignments = 0;
         let submittedCount = 0;
@@ -279,7 +280,7 @@ exports.getClassPerformance = async (req, res) => {
         const exams = await Exam.find({ classId: classId, isPublished: true });
         const classExamIds = exams.map(e => e._id);
         const classExamSubmissions = await ExamSubmission.find({ examId: { $in: classExamIds } });
-        const examMaxPossible = (exam) => (exam.questions || []).reduce((sum, q) => sum + (q.maxScore || 1), 0);
+        const examMaxPossible = (exam) => getExamMaxScore(exam.questions || []);
 
         const studentStats = [];
         const assignmentStats = [];

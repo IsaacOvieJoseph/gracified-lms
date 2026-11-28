@@ -40,10 +40,13 @@ const ExamSubmissionDetail = () => {
             const initialGrades = {};
             const initialFeedback = {};
             response.data.answers.forEach(ans => {
-                const question = response.data.examId.questions[ans.questionIndex];
+                const question = ans.questionId
+                    ? response.data.examId.questions.find(item => String(item._id) === ans.questionId)
+                    : response.data.examId.questions[ans.questionIndex];
                 if (question?.questionType === 'theory') {
-                    initialGrades[ans.questionIndex] = ans.score;
-                    initialFeedback[ans.questionIndex] = ans.feedback || '';
+                    const questionKey = ans.questionId || String(ans.questionIndex);
+                    initialGrades[questionKey] = ans.score;
+                    initialFeedback[questionKey] = ans.feedback || '';
                 }
             });
             setTheoryGrades(initialGrades);
@@ -60,11 +63,16 @@ const ExamSubmissionDetail = () => {
     const handleSaveGrades = async () => {
         setSaving(true);
         try {
-            const questionGrades = Object.entries(theoryGrades).map(([index, score]) => ({
-                index: parseInt(index),
-                score: parseFloat(score),
-                feedback: questionFeedback[index] || ''
-            }));
+            const examQuestions = submission.examId.questions;
+            const questionGrades = Object.entries(theoryGrades).map(([questionKey, score]) => {
+                const question = examQuestions.find(item => String(item._id) === questionKey);
+                return {
+                    index: question ? examQuestions.indexOf(question) : parseInt(questionKey, 10),
+                    questionId: question?._id ? String(question._id) : undefined,
+                    score: parseFloat(score),
+                    feedback: questionFeedback[questionKey] || ''
+                };
+            });
 
             const response = await api.patch(`/exams/submissions/detail/${id}/grade`, {
                 questionGrades,
@@ -92,8 +100,9 @@ const ExamSubmissionDetail = () => {
     if (!submission) return null;
 
     const exam = submission.examId;
-    const maxScore = exam.questions.reduce((acc, q) => acc + (q.maxScore || 1), 0);
-    const percentage = Math.round((submission.totalScore / maxScore) * 100);
+    const maxScore = exam.questions.reduce((acc, q) =>
+        acc + (q.questionType === 'dropdown' ? 0 : (q.maxScore || 1)), 0);
+    const percentage = maxScore > 0 ? Math.round((submission.totalScore / maxScore) * 100) : 0;
 
     return (
         <Layout>
@@ -163,8 +172,14 @@ const ExamSubmissionDetail = () => {
                     </div>
                     <div className="w-full md:w-64 bg-muted rounded-xl p-6 flex flex-col items-center justify-center text-center border border-border">
                         <span className="text-xs font-semibold text-muted-foreground tracking-wide mb-2">Final Performance</span>
-                        <div className="text-5xl font-semibold text-primary mb-1">{percentage}%</div>
-                        <div className="text-sm font-semibold text-muted-foreground">{submission.totalScore} / {maxScore} pts</div>
+                        {maxScore > 0 ? (
+                            <>
+                                <div className="text-5xl font-semibold text-primary mb-1">{percentage}%</div>
+                                <div className="text-sm font-semibold text-muted-foreground">{submission.totalScore} / {maxScore} pts</div>
+                            </>
+                        ) : (
+                            <div className="text-sm font-semibold text-muted-foreground">Information only — no scored questions</div>
+                        )}
                     </div>
                 </div>
 
@@ -176,11 +191,15 @@ const ExamSubmissionDetail = () => {
                     </h3>
 
                     {submission.answers.map((ans, idx) => {
-                        const question = exam.questions[ans.questionIndex];
+                        const question = ans.questionId
+                            ? exam.questions.find(item => String(item._id) === ans.questionId)
+                            : exam.questions[ans.questionIndex];
                         if (!question) return null;
 
                         const isTheory = question.questionType === 'theory';
+                        const isInformational = question.questionType === 'dropdown';
                         const isCorrect = !isTheory && ans.answer === question.correctOption;
+                        const questionKey = ans.questionId || String(ans.questionIndex);
 
                         return (
                             <div key={idx} className={`bg-card rounded-xl shadow-none border ${isTheory ? 'border-primary/20' : 'border-border'} overflow-hidden`}>
@@ -190,7 +209,7 @@ const ExamSubmissionDetail = () => {
                                             {idx + 1}
                                         </span>
                                         <span className="text-xs font-semibold text-muted-foreground tracking-wide">
-                                            {isTheory ? 'Theory Question' : 'Multiple Choice'}
+                                            {isTheory ? 'Theory Question' : isInformational ? 'Candidate Information' : 'Multiple Choice'}
                                         </span>
                                     </div>
                                     <div className="flex items-center space-x-4">
@@ -201,15 +220,17 @@ const ExamSubmissionDetail = () => {
                                                     max={question.maxScore}
                                                     min="0"
                                                     step="0.5"
-                                                    value={theoryGrades[ans.questionIndex] || 0}
+                                                    value={theoryGrades[questionKey] || 0}
                                                     onChange={(e) => setTheoryGrades({
                                                         ...theoryGrades,
-                                                        [ans.questionIndex]: e.target.value
+                                                        [questionKey]: e.target.value
                                                     })}
                                                     className="w-20 px-3 py-1 bg-background border border-border rounded-xl font-semibold text-primary focus:ring-2 focus:ring-primary/40 outline-none"
                                                 />
                                                 <span className="text-sm font-semibold text-muted-foreground text-nowrap">/ {question.maxScore} Score</span>
                                             </div>
+                                        ) : isInformational ? (
+                                            <span className="px-4 py-1 rounded-full bg-primary/10 text-primary text-xs font-semibold">Information only</span>
                                         ) : (
                                             <div className={`px-4 py-1 rounded-full text-xs font-semibold tracking-wide ${isCorrect ? 'bg-emerald-500/15 text-emerald-600' : 'bg-rose-500/15 text-rose-600'}`}>
                                                 {isCorrect ? `Correct (+${ans.score})` : 'Incorrect (0)'}
@@ -230,6 +251,10 @@ const ExamSubmissionDetail = () => {
                                             <div className="p-6 bg-muted rounded-xl border border-border font-medium text-foreground leading-relaxed">
                                                 {ans.answer || 'No answer provided'}
                                             </div>
+                                        ) : isInformational ? (
+                                            <div className="p-6 bg-muted rounded-xl border border-border font-medium text-foreground leading-relaxed">
+                                                {ans.answer || 'No option selected'}
+                                            </div>
                                         ) : (
                                             <div className="flex items-center gap-4">
                                                 <div className={`px-6 py-3 rounded-xl font-semibold flex items-center ${isCorrect ? 'bg-emerald-500/15 text-emerald-600 ring-1 ring-emerald-500/20' : 'bg-rose-500/15 text-rose-600 ring-1 ring-rose-500/20'}`}>
@@ -249,10 +274,10 @@ const ExamSubmissionDetail = () => {
                                             </label>
                                             <textarea
                                                 rows={3}
-                                                value={questionFeedback[ans.questionIndex] || ''}
+                                                value={questionFeedback[questionKey] || ''}
                                                 onChange={(event) => setQuestionFeedback({
                                                     ...questionFeedback,
-                                                    [ans.questionIndex]: event.target.value
+                                                    [questionKey]: event.target.value
                                                 })}
                                                 placeholder="Add feedback for the candidate..."
                                                 className="w-full rounded-xl border border-border bg-background p-4 text-sm text-foreground outline-none focus:ring-2 focus:ring-primary/30"

@@ -1,4 +1,5 @@
 const PDFDocument = require('pdfkit');
+const { getExamMaxScore } = require('./examScoring');
 
 const formatPdfText = (value, fallback = 'No response') => {
     if (value === null || value === undefined || value === '') return fallback;
@@ -21,7 +22,7 @@ const buildExamResultPdf = ({ exam, submission, candidateName }) => new Promise(
     doc.on('error', reject);
     doc.on('end', () => resolve(Buffer.concat(chunks)));
 
-    const maxScore = exam.questions.reduce((total, question) => total + (question.maxScore || 1), 0);
+    const maxScore = getExamMaxScore(exam.questions);
     const percentage = maxScore > 0 ? Math.round((submission.totalScore / maxScore) * 100) : 0;
 
     doc.font('Helvetica-Bold').fontSize(20).fillColor('#1D3557').text('Exam Result and Feedback');
@@ -34,11 +35,17 @@ const buildExamResultPdf = ({ exam, submission, candidateName }) => new Promise(
     doc.moveDown();
 
     exam.questions.forEach((question, index) => {
-        const answer = submission.answers.find(item => item.questionIndex === index);
+        const answer = submission.answers.find(item =>
+            (question._id && item.questionId === question._id.toString())
+            || (!item.questionId && item.questionIndex === index)
+        );
         const answerText = formatPdfText(answer?.answer);
+        const scoreLabel = question.questionType === 'dropdown'
+            ? 'Information only'
+            : `${answer?.score || 0} / ${question.maxScore || 1}`;
 
         doc.font('Helvetica-Bold').fontSize(12).fillColor('#1D3557')
-            .text(`Question ${index + 1} (${answer?.score || 0} / ${question.maxScore || 1})`);
+            .text(`Question ${index + 1} (${scoreLabel})`);
         doc.moveDown(0.2);
         doc.font('Helvetica-Bold').fontSize(10).fillColor('#14202E').text('Question');
         doc.font('Helvetica')        .text(formatPdfText(question.questionText, 'Question unavailable'));

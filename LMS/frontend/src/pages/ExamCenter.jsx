@@ -52,6 +52,13 @@ const ExamCenter = () => {
     const [candidateInfo, setCandidateInfo] = useState({ name: '', email: '' });
     const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
     const [onPrepStep, setOnPrepStep] = useState(1);
+    const getQuestionAnswerKey = (question, index) => question?._id || String(index);
+    const getQuestionAnswer = (question, index, answerMap = answers) => {
+        const key = getQuestionAnswerKey(question, index);
+        return Object.prototype.hasOwnProperty.call(answerMap, key)
+            ? answerMap[key]
+            : answerMap[index];
+    };
 
     const [submissionStatus, setSubmissionStatus] = useState(null);
     const [showAccessModal, setShowAccessModal] = useState(false);
@@ -118,12 +125,20 @@ const ExamCenter = () => {
 
             const parsed = JSON.parse(stored);
             if (!parsed?.started || !parsed?.submissionId) return;
+            const restoredQuestions = parsed.questions || [];
+            const restoredAnswers = { ...(parsed.answers || {}) };
+            restoredQuestions.forEach((question, index) => {
+                if (question?._id && Object.prototype.hasOwnProperty.call(restoredAnswers, index)) {
+                    restoredAnswers[question._id] = restoredAnswers[index];
+                    delete restoredAnswers[index];
+                }
+            });
 
             setSubmissionId(parsed.submissionId);
             submissionIdRef.current = parsed.submissionId;
-            setQuestions(parsed.questions || []);
-            setAnswers(parsed.answers || {});
-            answersRef.current = parsed.answers || {};
+            setQuestions(restoredQuestions);
+            setAnswers(restoredAnswers);
+            answersRef.current = restoredAnswers;
             setCurrentQuestionIndex(parsed.currentQuestionIndex || 0);
             setCandidateInfo(parsed.candidateInfo || { name: '', email: '' });
             setStarted(true);
@@ -551,7 +566,7 @@ const ExamCenter = () => {
 
     // --- Final/Result Screen ---
     if (finished) {
-        const totalPossible = questions.reduce((acc, q) => acc + (q.maxScore || 1), 0);
+        const totalPossible = questions.reduce((acc, q) => acc + (q.questionType === 'dropdown' ? 0 : (q.maxScore || 1)), 0);
         const hasTheory = questions.some(question => question.questionType === 'theory');
         const resultsHidden = hasTheory
             ? !exam?.resultsPublished || submissionStatus !== 'graded'
@@ -574,14 +589,20 @@ const ExamCenter = () => {
                     <div className="bg-primary/5 rounded-xl md:rounded-xl p-6 md:p-8 mb-8 md:mb-10 border-2 border-primary/10">
                         <span className="text-xs md:text-xs font-semibold text-primary/60 tracking-wide block mb-2 text-nowrap">Performance Summary</span>
                         {!resultsHidden ? (
-                            <>
+                            totalPossible > 0 ? (
+                                <>
                                 <div className="text-5xl md:text-6xl font-semibold text-primary">
-                                    {totalPossible > 0 ? Math.round((score / totalPossible) * 100) : 0}%
+                                    {Math.round((score / totalPossible) * 100)}%
                                 </div>
                                 <p className="text-xs md:text-sm font-semibold text-primary/60 mt-4 tracking-tight">
                                     {score} / {totalPossible} Points Earned
                                 </p>
-                            </>
+                                </>
+                            ) : (
+                                <p className="py-4 text-sm font-semibold text-muted-foreground">
+                                    Candidate information responses have been recorded. This assessment has no scored questions.
+                                </p>
+                            )
                         ) : (
                             <div className="py-4 md:py-6">
                                 <div className="text-xl md:text-2xl font-semibold text-primary mb-2 tracking-tight">Result Restricted</div>
@@ -608,8 +629,11 @@ const ExamCenter = () => {
                             )}
                             <div className="space-y-6">
                                 {questions.map((q, idx) => {
-                                    const studentAns = exam.resultData.answers.find(a => a.questionIndex === idx);
+                                    const studentAns = exam.resultData.answers.find(a =>
+                                        (q._id && a.questionId === q._id) || (!a.questionId && a.questionIndex === idx)
+                                    );
                                     const isCorrect = q.questionType === 'mcq' && studentAns?.answer === q.correctOption;
+                                    const isInformational = q.questionType === 'dropdown';
 
                                     return (
                                         <div key={idx} className="bg-muted rounded-xl p-6 border border-border transition-all hover:bg-muted hover:shadow-none">
@@ -618,10 +642,14 @@ const ExamCenter = () => {
                                                     <span className="text-xs font-semibold text-primary tracking-wide block mb-1">Question {idx + 1}</span>
                                                     <div className="font-semibold text-foreground text-lg leading-snug"><Markdown>{q.questionText}</Markdown></div>
                                                 </div>
-                                                <div className={`flex-shrink-0 px-3 py-1 rounded-full flex items-center space-x-2 ${isCorrect ? 'bg-emerald-500/10 text-emerald-500' : 'bg-rose-500/10 text-rose-500'}`}>
-                                                    {isCorrect ? <CheckCircle className="w-4 h-4" /> : <XCircle className="w-4 h-4" />}
-                                                    <span className="text-xs font-semibold text-nowrap tracking-wide">{studentAns?.score} / {q.maxScore || 1} Pts</span>
-                                                </div>
+                                                {isInformational ? (
+                                                    <span className="flex-shrink-0 px-3 py-1 rounded-full bg-primary/10 text-primary text-xs font-semibold">Information only</span>
+                                                ) : (
+                                                    <div className={`flex-shrink-0 px-3 py-1 rounded-full flex items-center space-x-2 ${isCorrect ? 'bg-emerald-500/10 text-emerald-500' : 'bg-rose-500/10 text-rose-500'}`}>
+                                                        {isCorrect ? <CheckCircle className="w-4 h-4" /> : <XCircle className="w-4 h-4" />}
+                                                        <span className="text-xs font-semibold text-nowrap tracking-wide">{studentAns?.score} / {q.maxScore || 1} Pts</span>
+                                                    </div>
+                                                )}
                                             </div>
 
                                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -717,7 +745,11 @@ const ExamCenter = () => {
                                 <div className="flex items-center justify-between mb-6">
                                     <span className="text-xs md:text-xs font-semibold text-primary tracking-wide bg-primary/10 px-4 py-1.5 rounded-full">Item {currentQuestionIndex + 1} / {questions.length}</span>
                                     <span className="text-xs md:text-xs font-semibold text-muted-foreground/40 bg-muted px-4 py-1.5 rounded-full tracking-wide border border-border">
-                                        {currentQuestion?.questionType === 'theory' ? 'Theory / Essay' : 'Multiple Choice'}
+                                        {currentQuestion?.questionType === 'theory'
+                                            ? 'Theory / Essay'
+                                            : currentQuestion?.questionType === 'dropdown'
+                                                ? 'Candidate Information'
+                                                : 'Multiple Choice'}
                                     </span>
                                 </div>
 
@@ -731,24 +763,42 @@ const ExamCenter = () => {
                                             {currentQuestion?.options.map((opt, oIdx) => (
                                                 <button
                                                     key={oIdx}
-                                                    onClick={() => setAnswers({ ...answers, [currentQuestionIndex]: opt })}
-                                                    className={`group p-4 md:p-5 rounded-xl border-2 text-left transition-all flex items-center ${answers[currentQuestionIndex] === opt
+                                                    onClick={() => setAnswers({ ...answers, [getQuestionAnswerKey(currentQuestion, currentQuestionIndex)]: opt })}
+                                                    className={`group p-4 md:p-5 rounded-xl border-2 text-left transition-all flex items-center ${getQuestionAnswer(currentQuestion, currentQuestionIndex) === opt
                                                         ? 'border-primary bg-primary/10 shadow-none '
                                                         : 'border-muted bg-muted hover:bg-muted hover:border-border'
                                                         }`}
                                                 >
-                                                    <div className={`w-8 h-8 md:w-10 md:h-10 rounded-xl flex items-center justify-center font-semibold text-xs md:text-base mr-5 transition-all ${answers[currentQuestionIndex] === opt
+                                                    <div className={`w-8 h-8 md:w-10 md:h-10 rounded-xl flex items-center justify-center font-semibold text-xs md:text-base mr-5 transition-all ${getQuestionAnswer(currentQuestion, currentQuestionIndex) === opt
                                                         ? 'bg-primary text-white shadow-none '
                                                         : 'bg-card border-2 border-border text-muted-foreground/40 group-hover:border-primary/50 group-hover:text-primary'
                                                         }`}>
                                                         {String.fromCharCode(65 + oIdx)}
                                                     </div>
-                                                    <span className={`text-sm md:text-lg font-semibold transition-colors ${answers[currentQuestionIndex] === opt ? 'text-foreground' : 'text-muted-foreground'
+                                                    <span className={`text-sm md:text-lg font-semibold transition-colors ${getQuestionAnswer(currentQuestion, currentQuestionIndex) === opt ? 'text-foreground' : 'text-muted-foreground'
                                                         }`}>
                                                         <MathText text={opt} />
                                                     </span>
                                                 </button>
                                             ))}
+                                        </div>
+                                    ) : currentQuestion?.questionType === 'dropdown' ? (
+                                        <div className="max-w-xl space-y-3">
+                                            <label className="text-xs font-semibold text-muted-foreground tracking-wide">Select an option</label>
+                                            <select
+                                                value={getQuestionAnswer(currentQuestion, currentQuestionIndex) || ''}
+                                                onChange={(e) => setAnswers({
+                                                    ...answers,
+                                                    [getQuestionAnswerKey(currentQuestion, currentQuestionIndex)]: e.target.value
+                                                })}
+                                                className="w-full rounded-xl border border-border bg-muted px-4 py-4 text-base font-semibold text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30"
+                                            >
+                                                <option value="">Choose an option</option>
+                                                {currentQuestion?.options?.map((option, optionIndex) => (
+                                                    <option key={optionIndex} value={option}>{option}</option>
+                                                ))}
+                                            </select>
+                                            <p className="text-xs text-muted-foreground">This response is for candidate information and does not affect your score.</p>
                                         </div>
                                     ) : (
                                         <div className="h-full flex flex-col">
@@ -829,7 +879,7 @@ const ExamCenter = () => {
                                     }}
                                     className={`aspect-square rounded-xl flex items-center justify-center text-xs md:text-xs font-semibold transition-all ${idx === currentQuestionIndex
                                         ? 'bg-primary text-white shadow-none scale-105'
-                                        : answers[idx] !== undefined
+                                            : getQuestionAnswer(questions[idx], idx) !== undefined
                                             ? 'bg-emerald-50 text-emerald-600 border border-emerald-100'
                                             : 'bg-gray-50 text-gray-400 hover:bg-gray-100 border border-gray-100'
                                         }`}

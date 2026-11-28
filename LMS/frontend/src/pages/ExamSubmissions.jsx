@@ -80,8 +80,10 @@ const ExamSubmissions = () => {
         }
     };
 
-    const totalMaxScore = exam?.questions?.reduce((acc, q) => acc + (q.maxScore || 1), 0) || 1;
-    const scorePercent = (score, maxScore = totalMaxScore) => Math.round(((score || 0) / (maxScore || 1)) * 100);
+    const totalMaxScore = exam?.questions?.reduce((acc, q) =>
+        acc + (q.questionType === 'dropdown' ? 0 : (q.maxScore || 1)), 0) || 0;
+    const scorePercent = (score, maxScore = totalMaxScore) =>
+        maxScore > 0 ? Math.round(((score || 0) / maxScore) * 100) : 0;
 
     const hasTheory = exam?.questions?.some(q => q.questionType === 'theory');
 
@@ -150,7 +152,9 @@ const ExamSubmissions = () => {
         });
         if (exam && exam.questions && submission.answers) {
             submission.answers.forEach(ans => {
-                const q = exam.questions[ans.questionIndex];
+                const q = ans.questionId
+                    ? exam.questions.find(question => String(question._id) === ans.questionId)
+                    : exam.questions[ans.questionIndex];
                 if (q) {
                     if (q.questionType === 'mcq') {
                         objScore += ans.score || 0;
@@ -179,7 +183,7 @@ const ExamSubmissions = () => {
                 theoryScore,
                 s.totalScore,
                 totalMaxScore,
-                Math.round((s.totalScore / totalMaxScore) * 100) + '%'
+                totalMaxScore > 0 ? `${scorePercent(s.totalScore)}%` : 'N/A'
             ];
         });
 
@@ -235,7 +239,7 @@ const ExamSubmissions = () => {
                 theoryScore,
                 s.totalScore,
                 totalMaxScore,
-                Math.round((s.totalScore / totalMaxScore) * 100) + '%'
+                totalMaxScore > 0 ? `${scorePercent(s.totalScore)}%` : 'N/A'
             ];
         });
 
@@ -403,7 +407,7 @@ const ExamSubmissions = () => {
                     <div className="bg-card p-6 rounded-xl border border-border shadow-none hover:border-primary/20 transition-all group">
                         <div className="text-xs font-semibold text-muted-foreground tracking-wide mb-3 opacity-40">Max Possible</div>
                         <div className="text-3xl font-semibold text-foreground tracking-tight">
-                            {exam?.questions?.reduce((acc, q) => acc + (q.maxScore || 1), 0)}
+                            {totalMaxScore}
                         </div>
                     </div>
                 </div>
@@ -538,7 +542,7 @@ const ExamSubmissions = () => {
                                                 <div className="inline-flex flex-col space-y-1.5 items-center">
                                                     <div className="flex items-center space-x-2">
                                                         <div className="text-2xl font-semibold text-primary tracking-tight">
-                                                            {scorePercent(s.totalScore)}%
+                                                            {totalMaxScore > 0 ? `${scorePercent(s.totalScore)}%` : '—'}
                                                         </div>
                                                         <Award className="w-4 h-4 text-amber-500" />
                                                     </div>

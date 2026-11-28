@@ -3,6 +3,7 @@ const User = require('../models/User');
 const { sendEmail, emailHeading, emailText, emailResultHero, emailNote, NAVY } = require('./email');
 const { examResultsArePublic } = require('./answerKey');
 const { buildExamResultPdf } = require('./examResultPdf');
+const { getExamMaxScore } = require('./examScoring');
 
 const escapeHtml = (value) => String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -25,7 +26,7 @@ const sendExamResultEmail = async (submission, exam) => {
 
     if (!emailTo) return false;
 
-    const maxPossible = (exam.questions || []).reduce((total, question) => total + (question.maxScore || 1), 0);
+    const maxPossible = getExamMaxScore(exam.questions || []);
     const percentage = maxPossible > 0 ? Math.round((submission.totalScore / maxPossible) * 100) : 0;
     const attachments = [];
     if ((exam.questions || []).some(question => question.questionType === 'theory')) {
@@ -44,7 +45,9 @@ const sendExamResultEmail = async (submission, exam) => {
             ${emailHeading('Exam Results Released')}
             ${emailText(`Hello <strong>${escapeHtml(recipientName)}</strong>,`)}
             ${emailText(`The results for the exam "<strong>${escapeHtml(exam.title)}</strong>" have been officially released.`)}
-            ${emailResultHero({ eyebrow: 'Your Final Score', value: `${percentage}%`, meta: `${submission.totalScore} / ${maxPossible} Points`, tone: NAVY })}
+            ${maxPossible > 0
+                ? emailResultHero({ eyebrow: 'Your Final Score', value: `${percentage}%`, meta: `${submission.totalScore} / ${maxPossible} Points`, tone: NAVY })
+                : emailText('Your candidate information responses have been recorded. This assessment has no scored questions.')}
             ${emailText('Your detailed candidate script, including your responses and examiner feedback, is attached as a PDF.')}
             ${emailNote('This is an automated notification from Gracified LMS. Please do not reply.')}
         `

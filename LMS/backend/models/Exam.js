@@ -50,7 +50,7 @@ const examSchema = new mongoose.Schema({
             },
             questionType: {
                 type: String,
-                enum: ['mcq', 'theory'],
+                enum: ['mcq', 'theory', 'dropdown'],
                 default: 'mcq'
             },
             options: [String], // For MCQ

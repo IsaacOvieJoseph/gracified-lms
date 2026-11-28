@@ -15,7 +15,11 @@ import {
     CheckCircle2,
     AlertCircle,
     HelpCircle,
-    Eye
+    Eye,
+    GripVertical,
+    ArrowUp,
+    ArrowDown,
+    X
 } from 'lucide-react';
 import Layout from '../components/Layout';
 import api from '../utils/api';
@@ -25,6 +29,8 @@ import { Sparkles } from 'lucide-react';
 import MarkdownEditor from '../components/MarkdownEditor';
 import { consumeGracyPrefill } from '../utils/gracyPrefill';
 
+const createDraftQuestionKey = () => `draft-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
 const ExamCreator = () => {
     const navigate = useNavigate();
     const { id } = useParams();
@@ -33,6 +39,7 @@ const ExamCreator = () => {
     const [loading, setLoading] = useState(false);
     const [classrooms, setClassrooms] = useState([]);
     const [showAIPanel, setShowAIPanel] = useState(false);
+    const [draggedQuestionIndex, setDraggedQuestionIndex] = useState(null);
     const [formData, setFormData] = useState({
         title: '',
         description: '',
@@ -44,6 +51,7 @@ const ExamCreator = () => {
         dueDate: '',
         questions: [
             {
+                _draftKey: createDraftQuestionKey(),
                 questionText: '',
                 questionType: 'mcq',
                 options: ['', '', '', ''],
@@ -65,15 +73,16 @@ const ExamCreator = () => {
         const examPrefill = consumeGracyPrefill('exam');
         if (examPrefill) {
             const questions = (examPrefill.questions || []).map((q) => ({
+                _draftKey: createDraftQuestionKey(),
                 questionText: q.questionText || '',
                 questionType: q.questionType || 'mcq',
-                options: Array.isArray(q.options) && q.options.length >= 4
-                    ? q.options.slice(0, 4).map((o) => o || '')
-                    : ['', '', '', ''],
+                options: Array.isArray(q.options) && (q.questionType === 'dropdown' ? q.options.length >= 2 : q.options.length >= 4)
+                    ? (q.questionType === 'dropdown' ? q.options.map(o => o || '') : q.options.slice(0, 4).map(o => o || ''))
+                    : (q.questionType === 'theory' ? [] : ['', '', '', '']),
                 correctOptionIndex: typeof q.correctOptionIndex === 'number'
                     ? q.correctOptionIndex
                     : Array.isArray(q.options) ? Math.max(0, q.options.indexOf(q.correctOption)) : 0,
-                maxScore: q.maxScore || 1,
+                maxScore: q.questionType === 'dropdown' ? 0 : (q.maxScore || 1),
             }));
             setFormData((prev) => ({
                 ...prev,
@@ -103,7 +112,8 @@ const ExamCreator = () => {
             // Map correctOption text back to index for internal state
             const mappedQuestions = exam.questions.map(q => ({
                 ...q,
-                correctOptionIndex: q.options.indexOf(q.correctOption)
+                correctOptionIndex: (q.options || []).indexOf(q.correctOption),
+                maxScore: q.questionType === 'dropdown' ? 0 : (q.maxScore || 1)
             }));
 
             setFormData({
@@ -127,6 +137,7 @@ const ExamCreator = () => {
             questions: [
                 ...formData.questions,
                 {
+                    _draftKey: createDraftQuestionKey(),
                     questionText: '',
                     questionType: 'mcq',
                     options: ['', '', '', ''],
@@ -159,15 +170,25 @@ const ExamCreator = () => {
         setFormData({ ...formData, questions: newQuestions });
     };
 
+    const moveQuestion = (fromIndex, toIndex) => {
+        if (fromIndex === null || toIndex < 0 || toIndex >= formData.questions.length || fromIndex === toIndex) return;
+        const newQuestions = [...formData.questions];
+        const [question] = newQuestions.splice(fromIndex, 1);
+        newQuestions.splice(toIndex, 0, question);
+        setFormData({ ...formData, questions: newQuestions });
+        setDraggedQuestionIndex(null);
+    };
+
     const handleSubmit = async (e) => {
         e.preventDefault();
         setLoading(true);
 
         try {
             // Prepare questions for backend (convert index to text)
-            const preparedQuestions = formData.questions.map(q => ({
+            const preparedQuestions = formData.questions.map(({ _draftKey, ...q }) => ({
                 ...q,
-                correctOption: q.options[q.correctOptionIndex]
+                maxScore: q.questionType === 'dropdown' ? 0 : q.maxScore,
+                correctOption: q.questionType === 'mcq' ? q.options[q.correctOptionIndex] : undefined
             }));
 
             const submissionData = {
@@ -422,21 +443,67 @@ const ExamCreator = () => {
                         </div>
 
                         {formData.questions.map((q, qIndex) => (
-                            <div key={qIndex} className="bg-card rounded-xl shadow-none border border-border overflow-hidden transform transition-all hover:shadow-none">
+                            <div
+                                key={q._id || q._draftKey || `question-${qIndex}`}
+                                onDragOver={(event) => event.preventDefault()}
+                                onDrop={(event) => {
+                                    event.preventDefault();
+                                    const transferredIndex = event.dataTransfer.getData('text/plain');
+                                    const fromIndex = transferredIndex === '' ? draggedQuestionIndex : Number(transferredIndex);
+                                    moveQuestion(Number.isInteger(fromIndex) ? fromIndex : draggedQuestionIndex, qIndex);
+                                }}
+                                className={`bg-card rounded-xl shadow-none border border-border overflow-hidden transform transition-all hover:shadow-none ${draggedQuestionIndex === qIndex ? 'opacity-50' : ''}`}
+                            >
                                 <div className="bg-muted px-8 py-4 border-b border-border flex items-center justify-between">
                                     <div className="flex items-center space-x-3">
+                                        <button
+                                            type="button"
+                                            draggable
+                                            onDragStart={(event) => {
+                                                event.dataTransfer.effectAllowed = 'move';
+                                                event.dataTransfer.setData('text/plain', String(qIndex));
+                                                setDraggedQuestionIndex(qIndex);
+                                            }}
+                                            onDragEnd={() => setDraggedQuestionIndex(null)}
+                                            className="cursor-grab touch-none text-muted-foreground hover:text-primary active:cursor-grabbing"
+                                            aria-label={`Drag question ${qIndex + 1} to reorder`}
+                                            title="Drag to reorder"
+                                        >
+                                            <GripVertical className="w-5 h-5" />
+                                        </button>
                                         <span className="w-8 h-8 rounded-full bg-primary text-white flex items-center justify-center font-semibold text-xs shadow-none">
                                             {qIndex + 1}
                                         </span>
                                         <h4 className="text-xs font-semibold tracking-wide text-muted-foreground/60">Question Item</h4>
                                     </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => removeQuestion(qIndex)}
-                                        className="p-2 text-rose-500/60 hover:bg-danger/10 hover:text-rose-500 rounded-xl transition-all"
-                                    >
-                                        <Trash2 className="w-5 h-5" />
-                                    </button>
+                                    <div className="flex items-center">
+                                        <button
+                                            type="button"
+                                            onClick={() => moveQuestion(qIndex, qIndex - 1)}
+                                            disabled={qIndex === 0}
+                                            className="p-2 text-muted-foreground hover:text-primary disabled:opacity-30"
+                                            aria-label={`Move question ${qIndex + 1} up`}
+                                        >
+                                            <ArrowUp className="w-4 h-4" />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => moveQuestion(qIndex, qIndex + 1)}
+                                            disabled={qIndex === formData.questions.length - 1}
+                                            className="p-2 text-muted-foreground hover:text-primary disabled:opacity-30"
+                                            aria-label={`Move question ${qIndex + 1} down`}
+                                        >
+                                            <ArrowDown className="w-4 h-4" />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => removeQuestion(qIndex)}
+                                            className="p-2 text-rose-500/60 hover:bg-danger/10 hover:text-rose-500 rounded-xl transition-all"
+                                            aria-label={`Remove question ${qIndex + 1}`}
+                                        >
+                                            <Trash2 className="w-5 h-5" />
+                                        </button>
+                                    </div>
                                 </div>
 
                                 <div className="p-8 space-y-6">
@@ -461,49 +528,73 @@ const ExamCreator = () => {
                                                 <input
                                                     type="number"
                                                     min="0"
-                                                    value={q.maxScore}
-                                                    onChange={(e) => handleQuestionChange(qIndex, 'maxScore', parseInt(e.target.value))}
+                                                    value={q.questionType === 'dropdown' ? 0 : q.maxScore}
+                                                    disabled={q.questionType === 'dropdown'}
+                                                    onChange={(e) => handleQuestionChange(qIndex, 'maxScore', parseInt(e.target.value) || 0)}
                                                     className="w-full px-4 py-2 bg-muted border-none rounded-xl focus:ring-2 focus:ring-primary font-semibold text-center text-foreground"
                                                 />
                                             </div>
                                             <div className="w-full md:w-48 space-y-2">
                                                 <label className="text-xs font-semibold tracking-wide text-muted-foreground flex items-center">
                                                     Type
-                                                    <FormFieldHelp content="MCQ items are auto-graded. Theory items require manual verification." />
+                                                    <FormFieldHelp content="MCQ items are auto-graded, theory items are manually graded, and dropdown items collect unscored candidate information." />
                                                 </label>
                                                 <select
                                                     value={q.questionType}
-                                                    onChange={(e) => handleQuestionChange(qIndex, 'questionType', e.target.value)}
+                                                    onChange={(e) => {
+                                                        const questionType = e.target.value;
+                                                        const updatedQuestions = [...formData.questions];
+                                                        const dropdownOptions = q.options.filter(option => option.trim());
+                                                        const dropdownOptionsWithMinimum = [
+                                                            ...dropdownOptions,
+                                                            ...Array(Math.max(0, 2 - dropdownOptions.length)).fill('')
+                                                        ];
+                                                        updatedQuestions[qIndex] = {
+                                                            ...updatedQuestions[qIndex],
+                                                            questionType,
+                                                            maxScore: questionType === 'dropdown' ? 0 : (q.maxScore || 1),
+                                                            options: questionType === 'dropdown'
+                                                                ? dropdownOptionsWithMinimum
+                                                                : q.options
+                                                        };
+                                                        setFormData({ ...formData, questions: updatedQuestions });
+                                                    }}
                                                     className="w-full px-4 py-2 bg-muted border-none rounded-xl focus:ring-2 focus:ring-primary font-semibold text-foreground appearance-none cursor-pointer"
                                                 >
                                                     <option value="mcq">Multiple Choice</option>
                                                     <option value="theory">Theory/Essay</option>
+                                                    <option value="dropdown">Dropdown (Unscored candidate info)</option>
                                                 </select>
                                             </div>
                                         </div>
 
-                                        {q.questionType === 'mcq' ? (
+                                        {q.questionType === 'mcq' || q.questionType === 'dropdown' ? (
                                             <div className="space-y-4 pt-4">
-                                                <label className="text-xs font-semibold tracking-wide text-muted-foreground block mb-4">Aswer Options (Select correct ones)</label>
+                                                <label className="text-xs font-semibold tracking-wide text-muted-foreground block mb-4">
+                                                    {q.questionType === 'dropdown' ? 'Dropdown Choices (Candidate information; not included in the grade)' : 'Answer Options (Select the correct one)'}
+                                                </label>
                                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                                     {q.options.map((opt, oIndex) => (
                                                         <React.Fragment key={oIndex}>
                                                             <div
-                                                                className={`flex items-center p-3 rounded-xl transition-all border-2 ${q.correctOptionIndex === oIndex
+                                                                className={`flex items-center p-3 rounded-xl transition-all border-2 ${q.questionType === 'mcq' && q.correctOptionIndex === oIndex
                                                                     ? 'border-emerald-500/50 bg-emerald-500/10 shadow-none'
                                                                     : 'border-muted bg-muted focus-within:bg-card focus-within:border-primary/30'
                                                                     }`}
                                                             >
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => handleQuestionChange(qIndex, 'correctOptionIndex', oIndex)}
-                                                                    className={`w-6 h-6 rounded-full flex items-center justify-center transition-all ${q.correctOptionIndex === oIndex
-                                                                        ? 'bg-success text-white shadow-none'
-                                                                        : 'bg-muted border-2 border-border text-transparent'
-                                                                        }`}
-                                                                >
-                                                                    <CheckCircle2 className="w-4 h-4" />
-                                                                </button>
+                                                                {q.questionType === 'mcq' && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleQuestionChange(qIndex, 'correctOptionIndex', oIndex)}
+                                                                        className={`w-6 h-6 rounded-full flex items-center justify-center transition-all ${q.correctOptionIndex === oIndex
+                                                                            ? 'bg-success text-white shadow-none'
+                                                                            : 'bg-muted border-2 border-border text-transparent'
+                                                                            }`}
+                                                                        aria-label={`Set option ${oIndex + 1} as correct`}
+                                                                    >
+                                                                        <CheckCircle2 className="w-4 h-4" />
+                                                                    </button>
+                                                                )}
                                                                 <input
                                                                     type="text"
                                                                     required
@@ -512,6 +603,16 @@ const ExamCreator = () => {
                                                                     onChange={(e) => handleOptionChange(qIndex, oIndex, e.target.value)}
                                                                     className="ml-4 flex-1 bg-transparent border-none outline-none font-semibold text-foreground focus:ring-0 placeholder:text-muted-foreground/20"
                                                                 />
+                                                                {q.questionType === 'dropdown' && q.options.length > 2 && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleQuestionChange(qIndex, 'options', q.options.filter((_, index) => index !== oIndex))}
+                                                                        className="ml-2 text-muted-foreground hover:text-rose-500"
+                                                                        aria-label={`Remove dropdown choice ${oIndex + 1}`}
+                                                                    >
+                                                                        <X className="w-4 h-4" />
+                                                                    </button>
+                                                                )}
                                                             </div>
                                                             {opt?.match(/\\\(|\\\[|\$\$/) && (
                                                                 <div className="mt-1 ml-10 p-2 bg-emerald-500/5 rounded-xl border border-emerald-500/10 text-xs">
@@ -521,6 +622,15 @@ const ExamCreator = () => {
                                                         </React.Fragment>
                                                     ))}
                                                 </div>
+                                                {q.questionType === 'dropdown' && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleQuestionChange(qIndex, 'options', [...q.options, ''])}
+                                                        className="inline-flex items-center gap-2 text-sm font-semibold text-primary hover:underline"
+                                                    >
+                                                        <Plus className="w-4 h-4" /> Add dropdown choice
+                                                    </button>
+                                                )}
                                             </div>
                                         ) : (
                                             <div className="pt-4 p-6 bg-primary/5 rounded-xl border-2 border-dashed border-primary/20">
@@ -568,11 +678,14 @@ const ExamCreator = () => {
                         description: data.description || prev.description,
                         duration: data.duration || prev.duration,
                         questions: (data.questions || []).map(q => ({
+                            _draftKey: createDraftQuestionKey(),
                             questionText: q.questionText || '',
                             questionType: q.questionType || 'mcq',
-                            options: q.options || (q.questionType === 'theory' ? [] : ['', '', '', '']),
+                            options: Array.isArray(q.options) && (q.questionType === 'dropdown' ? q.options.length >= 2 : q.options.length >= 4)
+                                ? q.options
+                                : (q.questionType === 'theory' ? [] : ['', '', '', '']),
                             correctOptionIndex: typeof q.correctOptionIndex === 'number' ? q.correctOptionIndex : 0,
-                            maxScore: q.maxScore || 1,
+                            maxScore: q.questionType === 'dropdown' ? 0 : (q.maxScore || 1),
                         })),
                     }));
                     setShowAIPanel(false);
