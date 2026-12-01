@@ -176,7 +176,7 @@ const ExamCenter = () => {
 
     const fetchExamInfo = async () => {
         try {
-            const response = await api.get(`/exams/public/${token}`);
+            const response = await api.get(`/exams/public/${token}${isPreview ? '?preview=true' : ''}`);
             const data = response.data;
             setExam(data);
             setTimeLeft(data.duration * 60);

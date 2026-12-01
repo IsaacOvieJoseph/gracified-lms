@@ -416,7 +416,34 @@ router.get('/public/:token', async (req, res) => {
         }
 
         if (!exam) return res.status(404).json({ message: 'Exam link invalid' });
-        if (!exam.isPublished) return res.status(403).json({ message: 'Exam is not yet published' });
+        const isPreview = req.query.preview === 'true';
+        let previewUser = null;
+        if (isPreview) {
+            const authHeader = req.headers.authorization;
+            const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null;
+            if (!token) return res.status(401).json({ message: 'Sign in with an authorized staff account to preview this exam' });
+            if (!process.env.JWT_SECRET) {
+                console.error('JWT_SECRET is not defined in environment variables');
+                return res.status(500).json({ message: 'Internal server error' });
+            }
+
+            try {
+                const decoded = jwt.verify(token, process.env.JWT_SECRET);
+                previewUser = await User.findById(decoded.userId);
+            } catch (error) {
+                return res.status(401).json({ message: 'A valid staff login is required to preview this exam' });
+            }
+
+            if (!previewUser || (!previewUser.isVerified && previewUser.role !== 'root_admin')) {
+                return res.status(401).json({ message: 'A verified staff account is required to preview this exam' });
+            }
+
+            if (!await canAccessExam(previewUser, exam)) {
+                return res.status(403).json({ message: 'You do not have permission to preview this exam' });
+            }
+        } else if (!exam.isPublished) {
+            return res.status(403).json({ message: 'Exam is not yet published' });
+        }
 
         // Fetch Branding and context
         let classroomName = null;
@@ -444,7 +471,7 @@ router.get('/public/:token', async (req, res) => {
         let isEnrolled = false;
         let submissionStatus = null;
         let existingSubmissionId = null;
-        let viewerUser = null;
+        let viewerUser = previewUser;
 
         const authHeader = req.headers.authorization;
         if (authHeader) {
@@ -485,7 +512,7 @@ router.get('/public/:token', async (req, res) => {
 
         // Block if due date passed AND no active submission exists
         const isPastDue = exam.dueDate && new Date(exam.dueDate) < new Date();
-        if (isPastDue && submissionStatus !== 'in-progress' && submissionStatus !== 'submitted' && submissionStatus !== 'graded') {
+        if (!isPreview && isPastDue && submissionStatus !== 'in-progress' && submissionStatus !== 'submitted' && submissionStatus !== 'graded') {
             return res.status(410).json({ message: 'Exam is no longer available (Due date passed)' });
         }
 
@@ -493,7 +520,7 @@ router.get('/public/:token', async (req, res) => {
         let resultData = null;
         const resultsArePublic = examResultsArePublic(exam);
 
-        if (existingSubmissionId && (submissionStatus === 'submitted' || submissionStatus === 'graded')) {
+        if (!isPreview && existingSubmissionId && (submissionStatus === 'submitted' || submissionStatus === 'graded')) {
             const submission = await ExamSubmission.findById(existingSubmissionId);
             const resultReady = submission.status === 'graded' && resultsArePublic;
             resultData = {

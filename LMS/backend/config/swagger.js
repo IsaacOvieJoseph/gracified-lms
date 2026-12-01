@@ -14,8 +14,14 @@ const options = {
     },
     servers: [
       {
-        url: process.env.BACKEND_URL || 'http://localhost:5000',
-        description: 'Development server',
+        url: process.env.BACKEND_URL || (
+          process.env.NODE_ENV === 'production'
+            ? 'https://gracified-lms-backend.onrender.com'
+            : 'http://localhost:5000'
+        ),
+        description: process.env.BACKEND_URL || process.env.NODE_ENV === 'production'
+          ? 'API server'
+          : 'Development server',
       },
     ],
     components: {
