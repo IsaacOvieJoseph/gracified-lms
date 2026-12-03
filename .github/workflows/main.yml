@@ -2,6 +2,10 @@
 name: Tapscribe Test Workflow
 
 on:
+  push:
+    branches:
+      - main
+
   pull_request:
     types: [opened, synchronize, reopened]
 
@@ -11,6 +15,10 @@ permissions:
 
 jobs:
   tapscribe-test:
+    if: |
+      github.event_name == 'pull_request' ||
+      github.event.pusher.name == 'IsaacOvieJoseph'
+
     runs-on: ubuntu-latest
 
     steps:
