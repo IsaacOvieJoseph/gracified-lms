@@ -1,0 +1,27 @@
+
+name: Tapscribe Test Workflow
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  tapscribe-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Tapscribe
+        uses: QAsuite/Tapscribe-Action@v1
+        with:
+          server: https://app.tapscribe.qasuite.org
+          token: ${{ secrets.TAPScribe_TOKEN }}
+          project: pro-me-6ecb
+          suite: "Test Suite CI work"
+          browser: cloud
