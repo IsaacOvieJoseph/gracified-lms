@@ -158,12 +158,12 @@ const Landing = () => {
               >
                 Explore Classes
               </Link>
-              {/* <Link
+              <Link
                 to="/login"
                 className="px-4 py-2 text-muted-foreground font-semibold hover:text-primary transition-colors"
-              > 
+              >
                 Sign In
-              </Link>*/}
+              </Link>
               <Link
                 to="/register"
                 className="btn-premium px-5 py-2.5 rounded-xl text-sm font-semibold flex items-center gap-2"
